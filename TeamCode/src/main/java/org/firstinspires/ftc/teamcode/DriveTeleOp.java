@@ -16,6 +16,7 @@ public class DriveTeleOp extends OpMode {
 
     public Gamepad currentGamepad1 = new Gamepad();
     public Gamepad currentGamepad2 = new Gamepad();
+
     public Gamepad previousGamepad1 = new Gamepad();
     public Gamepad previousGamepad2 = new Gamepad();
 
@@ -37,8 +38,8 @@ public class DriveTeleOp extends OpMode {
     public void start() {
 
         telemetry.setMsTransmissionInterval(10);
-        r.drivetrain.resetFieldCentric();
 
+        r.drivetrain.resetFieldCentric();
 
         r.limelight.start();
         r.limelight.setPipeline(1);
@@ -49,20 +50,25 @@ public class DriveTeleOp extends OpMode {
 
         r.limelight.stop();
 
-        r.turret.holdSpin();
         r.turret.stopFlywheel();
+        r.turret.stopRotation();
+        r.turret.holdSpin();
         r.turret.update();
 
         r.kickup.stop();
         r.intake.off();
+
+        kickupOn = false;
     }
 
     @Override
     public void loop() {
 
+        // Save previous gamepad states
         previousGamepad1.copy(currentGamepad1);
         previousGamepad2.copy(currentGamepad2);
 
+        // Read current gamepad states
         currentGamepad1.copy(gamepad1);
         currentGamepad2.copy(gamepad2);
 
@@ -86,17 +92,22 @@ public class DriveTeleOp extends OpMode {
 
         // D-pad strafe overrides left stick X
         if (currentGamepad1.dpad_left) {
+
             x = -1.0;
+
         } else if (currentGamepad1.dpad_right) {
+
             x = 1.0;
         }
 
-        //double accelerator = currentGamepad1.left_trigger;
-
         r.drivetrain.drive(
-                y, -x, -rx, 0
+                y,
+                -x,
+                -rx,
+                0
         );
 
+        // Reset field-centric orientation
         if (currentGamepad1.options &&
                 !previousGamepad1.options) {
 
@@ -130,31 +141,40 @@ public class DriveTeleOp extends OpMode {
 
     public void shoot() {
 
-        if (currentGamepad1.right_trigger > 0.5) {
+        // Toggle kickup on a new trigger press
+        if (currentGamepad1.right_trigger > 0.5 &&
+                previousGamepad1.right_trigger <= 0.5) {
 
-            kickupOn = true;
-            r.kickup.shoot();
+            kickupOn = !kickupOn;
 
-        } else {
+            if (kickupOn) {
 
-            kickupOn = false;
-            r.kickup.stop();
+                r.kickup.shoot();
+
+            } else {
+
+                r.kickup.stop();
+            }
         }
     }
 
     // -------------------------
     // Limelight Autoaim
     // -------------------------
-
     public void aim() {
 
         r.limelight.update();
 
         if (currentGamepad1.left_trigger > 0.5) {
 
+            boolean hasTarget = r.limelight.hasTarget();
+
+            double combinedTx =
+                    r.limelight.getCombinedBlueHiveTx();
+
             r.turret.autoAim(
-                    r.limelight.hasTarget(),
-                    r.limelight.getTx()
+                    hasTarget,
+                    combinedTx
             );
 
         } else if (previousGamepad1.left_trigger > 0.5) {
@@ -197,13 +217,14 @@ public class DriveTeleOp extends OpMode {
             r.turret.adjustTargetRPM(-RPM_INCREMENT);
         }
 
-        // Stop flywheel
+        // Gamepad 2: Stop flywheel
         if (currentGamepad2.b &&
                 !previousGamepad2.b) {
 
             r.turret.stopFlywheel();
         }
 
+        // Update turret and flywheel
         r.turret.update();
     }
 
@@ -215,26 +236,48 @@ public class DriveTeleOp extends OpMode {
 
         telemetry.addLine("========== AUTO AIM ==========");
 
-        telemetry.addData("AutoAim",
-                (currentGamepad1.left_trigger > 0.5) ? "ACTIVE" : "INACTIVE");
+        telemetry.addData(
+                "AutoAim",
+                currentGamepad1.left_trigger > 0.5
+                        ? "ACTIVE" : "INACTIVE"
+        );
 
-        telemetry.addData("Has Target",
-                r.limelight.hasTarget());
+        telemetry.addData(
+                "Result Valid",
+                r.limelight.isResultValid()
+        );
 
-        telemetry.addData("TX (deg)",
-                "%.2f", r.limelight.getTx());
+        telemetry.addData(
+                "Pipeline TX",
+                "%.2f",
+                r.limelight.getPipelineTx()
+        );
 
-        telemetry.addData("TA",
-                "%.2f", r.limelight.getTa());
+        telemetry.addData(
+                "Pipeline TY",
+                "%.2f",
+                r.limelight.getPipelineTy()
+        );
 
-        telemetry.addData("Turret Spin Power",
-                "%.3f", r.turret.getSpinPower());
+        telemetry.addData(
+                "Pipeline TA",
+                "%.2f",
+                r.limelight.getPipelineTa()
+        );
+
+        telemetry.addData(
+                "Turret Spin Power",
+                "%.3f",
+                r.turret.getSpinPower()
+        );
 
         telemetry.addLine("========== FLYWHEEL SYSTEM ==========");
 
-        telemetry.addData("Kickup", kickupOn);
+        telemetry.addData(
+                "Kickup",
+                kickupOn ? "ON" : "OFF"
+        );
 
-        // Flywheel
         telemetry.addData(
                 "Flywheel Target RPM",
                 "%.0f",
@@ -253,35 +296,53 @@ public class DriveTeleOp extends OpMode {
                 r.turret.getPower()
         );
 
-        telemetry.addLine("========== LL ==========");
+        telemetry.addLine("========== LIMELIGHT TAGS ==========");
 
-        // Limelight
         telemetry.addData(
-                "LL Has Target",
-                r.limelight.hasTarget()
+                "Blue Hive Tags Detected",
+                r.limelight.getDetectedTagCount()
         );
-
         telemetry.addData(
-                "LL TX (deg)",
+                "Combined Blue Hive TX",
                 "%.2f",
-                r.limelight.getTx()
+                r.limelight.getCombinedBlueHiveTx()
         );
 
-        telemetry.addData(
-                "LL TA",
-                "%.2f",
-                r.limelight.getTa()
-        );
+        // Display every currently detected recognized tag
+        r.limelight.addTagTelemetry(telemetry);
+
+        telemetry.addLine("========== LIMELIGHT DEBUG ==========");
 
         telemetry.addData(
                 "LL Debug",
                 r.limelight.debug()
         );
 
+        telemetry.addLine("========== ROBOT CONTROLS ==========");
+
         telemetry.addData(
-                "Turret Spin Power",
-                "%.3f",
-                r.turret.getSpinPower()
+                "Field Centric",
+                "OPTIONS = Reset"
+        );
+
+        telemetry.addData(
+                "Intake",
+                "A = On | B = Off | Y = Reverse"
+        );
+
+        telemetry.addData(
+                "Kickup",
+                "Right Trigger = Toggle"
+        );
+
+        telemetry.addData(
+                "Flywheel",
+                "D-pad Up/Down = RPM"
+        );
+
+        telemetry.addData(
+                "Gamepad 2",
+                "Y = RPM Up | A = RPM Down | B = Stop"
         );
 
         telemetry.update();

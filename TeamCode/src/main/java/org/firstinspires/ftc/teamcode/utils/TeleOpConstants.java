@@ -29,9 +29,9 @@ public class TeleOpConstants {
     public static final double STICK_DEADBAND = 0.05;
 
 
-    public static final double AIM_KP = 0.05;
+    public static final double AIM_KP = 0.04;    // Down from 0.05 (prevents overshooting the 3° deadzone)
     public static final double AIM_KI = 0.0;
-    public static final double AIM_KD = 1.0;
-    public static final double AIM_KF = 0.1;
-    public static final double AIM_DEADZONE = 3;
+    public static final double AIM_KD = 0.0;      // Down from 1.5 (this was causing the violent jitter)
+    public static final double AIM_KF = 0.05;     // Down from 0.1 (just barely enough to start moving)
+    public static final double AIM_DEADZONE = 3.0;
 }
