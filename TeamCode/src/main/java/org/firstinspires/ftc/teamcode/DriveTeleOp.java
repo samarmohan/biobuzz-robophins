@@ -295,6 +295,8 @@ public class DriveTeleOp extends OpMode {
                 "%.3f",
                 r.turret.getPower()
         );
+        telemetry.addData("Raw Encoder Velocity",
+                r.turret.getRawVelocity());
 
         telemetry.addLine("========== LIMELIGHT TAGS ==========");
 
@@ -310,6 +312,10 @@ public class DriveTeleOp extends OpMode {
 
         // Display every currently detected recognized tag
         r.limelight.addTagTelemetry(telemetry);
+
+        r.limelight.addPoseTelemetry(telemetry);
+
+        r.limelight.addRegressionTelemetry(telemetry);
 
         telemetry.addLine("========== LIMELIGHT DEBUG ==========");
 

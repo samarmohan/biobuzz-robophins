@@ -98,6 +98,9 @@ public class Turret {
     public void stopFlywheel() {
         targetRPM = 0;
     }
+    public double getRawVelocity() {
+        return flywheel.getVelocity();
+    }
 
     // -------------------------
     // Manual turret rotation

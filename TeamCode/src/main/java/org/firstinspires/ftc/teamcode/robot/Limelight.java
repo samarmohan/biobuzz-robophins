@@ -80,6 +80,21 @@ public class Limelight {
     // -------------------------
     // Update
     // -------------------------
+    private double getAverageTY(
+            List<LLResultTypes.FiducialResult> tags) {
+
+        if (tags.isEmpty()) {
+            return Double.NEGATIVE_INFINITY;
+        }
+
+        double totalTY = 0.0;
+
+        for (LLResultTypes.FiducialResult tag : tags) {
+            totalTY += tag.getTargetYDegrees();
+        }
+
+        return totalTY / tags.size();
+    }
 
     public void update() {
         if (started
@@ -103,9 +118,38 @@ public class Limelight {
             return;
         }
 
+        List<LLResultTypes.FiducialResult> groupOne = new ArrayList<>();
+        List<LLResultTypes.FiducialResult> groupTwo = new ArrayList<>();
+
+        // Separate detected tags into the two sides
         for (LLResultTypes.FiducialResult tag : fiducials) {
-            if (isBlueHiveTag(tag.getFiducialId())) {
-                detectedTags.add(tag);
+            if (tag == null) continue;
+
+            int id = tag.getFiducialId();
+
+            if (id >= 38 && id <= 41) {
+                groupOne.add(tag);
+            } else if (id >= 42 && id <= 45) {
+                groupTwo.add(tag);
+            }
+        }
+
+        // Choose the group with more detected tags
+        if (groupOne.size() > groupTwo.size()) {
+            detectedTags.addAll(groupOne);
+
+        } else if (groupTwo.size() > groupOne.size()) {
+            detectedTags.addAll(groupTwo);
+
+        } else {
+            // Equal counts: choose the group with the higher average TY
+            double groupOneTY = getAverageTY(groupOne);
+            double groupTwoTY = getAverageTY(groupTwo);
+
+            if (groupOneTY >= groupTwoTY) {
+                detectedTags.addAll(groupOne);
+            } else {
+                detectedTags.addAll(groupTwo);
             }
         }
     }
@@ -261,6 +305,47 @@ public class Limelight {
         }
     }
 
+    public void addRegressionTelemetry(Telemetry telemetry) {
+        telemetry.addLine("===== REGRESSION DATA =====");
+
+        int count = detectedTags.size();
+
+        if (count == 0) {
+            telemetry.addLine("No selected blue hive tags");
+            return;
+        }
+
+        double totalTX = 0.0;
+        double totalTY = 0.0;
+        double totalArea = 0.0;
+
+        int groupStart = -1;
+
+        for (LLResultTypes.FiducialResult tag : detectedTags) {
+            int id = tag.getFiducialId();
+
+            // Identify the selected group
+            if (id >= 38 && id <= 41) {
+                groupStart = 38;
+            } else if (id >= 42 && id <= 45) {
+                groupStart = 42;
+            }
+
+            totalTX += tag.getTargetXDegrees();
+            totalTY += tag.getTargetYDegrees();
+            totalArea += tag.getTargetArea() * 100.0;
+        }
+
+        telemetry.addData(
+                "Selected Group",
+                groupStart == 38 ? "38-41" : "42-45"
+        );
+
+        telemetry.addData("Selected Tag Count", count);
+        telemetry.addData("Average TX", "%.3f degrees", totalTX / count);
+        telemetry.addData("Average TY", "%.3f degrees", totalTY / count);
+        telemetry.addData("Average Area", "%.4f%%", totalArea / count);
+    }
     // -------------------------
     // Debug
     // -------------------------
