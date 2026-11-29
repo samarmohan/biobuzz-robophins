@@ -161,6 +161,7 @@ public class DriveTeleOp extends OpMode {
     // -------------------------
     // Limelight Autoaim
     // -------------------------
+
     public void aim() {
 
         r.limelight.update();
@@ -224,7 +225,7 @@ public class DriveTeleOp extends OpMode {
             r.turret.stopFlywheel();
         }
 
-        // Update turret and flywheel
+        // Update turret and flywheel exactly once per loop
         r.turret.update();
     }
 
@@ -295,8 +296,30 @@ public class DriveTeleOp extends OpMode {
                 "%.3f",
                 r.turret.getPower()
         );
-        telemetry.addData("Raw Encoder Velocity",
-                r.turret.getRawVelocity());
+
+        // Correct method name from Turret.java
+        telemetry.addData(
+                "Raw Encoder Velocity",
+                "%.2f",
+                r.turret.getRawEncoderVelocity()
+        );
+
+        telemetry.addData(
+                "Encoder Position",
+                r.turret.getEncoderPosition()
+        );
+
+        telemetry.addData(
+                "Encoder Fault",
+                r.turret.hasFlywheelEncoderFault()
+                        ? "FAULT"
+                        : "NONE"
+        );
+
+        telemetry.addData(
+                "Fault Details",
+                r.turret.getFlywheelFaultMessage()
+        );
 
         telemetry.addLine("========== LIMELIGHT TAGS ==========");
 
@@ -304,6 +327,7 @@ public class DriveTeleOp extends OpMode {
                 "Blue Hive Tags Detected",
                 r.limelight.getDetectedTagCount()
         );
+
         telemetry.addData(
                 "Combined Blue Hive TX",
                 "%.2f",
