@@ -12,10 +12,6 @@ public class TeleOpConstants {
     public static final double POLLEN_FLYWHEEL_KD = 0.0;
     public static final double POLLEN_FLYWHEEL_KF = 0.0;
 
-    // Feedforward
-    public static final double POLLEN_FLYWHEEL_KS = 0.15;
-    public static final double POLLEN_FLYWHEEL_KV = 0.0001885;
-
     public static final double POLLEN_FLYWHEEL_DEADZONE = 0.0;
 
     // =========================

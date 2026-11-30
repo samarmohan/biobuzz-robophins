@@ -431,9 +431,7 @@ public class Turret {
         // CUSTOM PI + FEEDFORWARD
         // =====================================================
 
-        double feedForward =
-                POLLEN_FLYWHEEL_KS
-                        + POLLEN_FLYWHEEL_KV * rampedTargetRPM;
+        double feedForward = POLLEN_FLYWHEEL_KF;
 
         double output = flywheelPID.updateWithFeedForward(
                 rampedTargetRPM,
