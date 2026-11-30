@@ -13,60 +13,108 @@ import org.firstinspires.ftc.teamcode.utils.PID;
 
 public class Turret {
 
-    // Motors
     private final DcMotorEx flywheel;
     private final DcMotorEx turretSpin;
 
-    // PID controllers
     private final PID flywheelPID;
     private final PID aimPID;
 
-    // Flywheel data
+    // =========================================================
+    // FLYWHEEL CONFIGURATION
+    // =========================================================
+
+    private static final double FLYWHEEL_KS = 0.15;
+    private static final double FLYWHEEL_KV = 0.00020;
+
+    private static final double STARTUP_POWER = 0.40;
+    private static final double STARTUP_MIN_TIME = 0.50;
+    private static final double STARTUP_MIN_RPM = 200.0;
+    private static final double STARTUP_TIMEOUT = 4.0;
+
+    private static final double NO_MOTION_TIMEOUT = 2.0;
+    private static final double HIGH_POWER_THRESHOLD = 0.28;
+
+    // Flywheel state
     private double targetRPM = 0;
     private double currentRPM = 0;
-    private double flywheelPower = 0;
     private double rawEncoderVelocity = 0;
+    private double flywheelPower = 0;
 
-    // Encoder monitoring
+    private int startupStartPosition = 0;
     private int lastEncoderPosition = 0;
-    private double lastEncoderMotionTime = 0;
-    private double lastUpdateTime = 0;
 
-    private boolean flywheelWasRequested = false;
+    private double startupStartTime = 0;
+    private double lastEncoderMotionTime = 0;
+
+    private boolean startupActive = false;
     private boolean flywheelEncoderFault = false;
+    private boolean lowPowerStopped = false;
+
+    private String flywheelStatus = "STOPPED";
     private String flywheelFaultMessage = "";
 
-    // Turret rotation
+    // =========================================================
+    // TURRET ROTATION CONFIGURATION
+    // =========================================================
+
     private static final double AIM_MAX_POWER = 1.0;
     private static final double AIM_SIGN = 1.0;
     private static final double AIM_MULTIPLIER = 1.0;
 
+    // Filtered Limelight TX
+    private double filteredTx = 0;
+    private boolean hasFilteredTx = false;
+
+    // Deadzone hysteresis
+    private boolean aimInDeadzone = false;
+
+    // Turret powers
     private double aimPower = 0;
     private double manualPower = 0;
     private double spinPower = 0;
 
-    // -------------------------
-    // Constructor
-    // -------------------------
+    // =========================================================
+    // CONSTRUCTOR
+    // =========================================================
 
     public Turret(HardwareMap hardwareMap) {
 
+        // -------------------------
         // Flywheel
-        flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
+        // -------------------------
+
+        flywheel = hardwareMap.get(
+                DcMotorEx.class,
+                "flywheel"
+        );
 
         flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+        flywheel.setZeroPowerBehavior(
+                DcMotor.ZeroPowerBehavior.FLOAT
+        );
         flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
         flywheel.setPower(0);
 
+        // -------------------------
         // Turret rotation
-        turretSpin = hardwareMap.get(DcMotorEx.class, "turretSpin");
+        // -------------------------
+
+        turretSpin = hardwareMap.get(
+                DcMotorEx.class,
+                "turretSpin"
+        );
 
         turretSpin.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        turretSpin.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
+        turretSpin.setZeroPowerBehavior(
+                DcMotor.ZeroPowerBehavior.BRAKE
+        );
         turretSpin.setDirection(DcMotorSimple.Direction.FORWARD);
+        turretSpin.setPower(0);
 
-        // Custom flywheel PID
+        // -------------------------
+        // Flywheel custom PIDF
+        // -------------------------
+
         flywheelPID = new PID(
                 POLLEN_FLYWHEEL_KP,
                 POLLEN_FLYWHEEL_KI,
@@ -75,25 +123,34 @@ public class Turret {
                 POLLEN_FLYWHEEL_DEADZONE
         );
 
-        // Custom aiming PID
+        // -------------------------
+        // Autoaim PID
+        // -------------------------
+
+        // Deadzone is handled separately in degrees.
+        // The PID receives normalized TX values.
         aimPID = new PID(
                 AIM_KP,
                 AIM_KI,
                 AIM_KD,
                 AIM_KF,
-                AIM_DEADZONE
+                0.0
         );
 
-        lastEncoderPosition = flywheel.getCurrentPosition();
+        int position = flywheel.getCurrentPosition();
+
+        startupStartPosition = position;
+        lastEncoderPosition = position;
 
         double now = System.nanoTime() / 1e9;
+
+        startupStartTime = now;
         lastEncoderMotionTime = now;
-        lastUpdateTime = now;
     }
 
-    // -------------------------
-    // Flywheel controls
-    // -------------------------
+    // =========================================================
+    // FLYWHEEL CONTROLS
+    // =========================================================
 
     public void setTargetRPM(double rpm) {
 
@@ -101,7 +158,32 @@ public class Turret {
             return;
         }
 
-        targetRPM = Range.clip(rpm, 0, MAX_FLYWHEEL_RPM);
+        double newTarget = Range.clip(
+                rpm,
+                0,
+                MAX_FLYWHEEL_RPM
+        );
+
+        if (newTarget <= 0) {
+
+            stopFlywheel();
+
+            return;
+        }
+
+        // Do not silently clear a genuine fault.
+        if (flywheelEncoderFault) {
+            return;
+        }
+
+        boolean needsStartup =
+                targetRPM <= 0 || lowPowerStopped;
+
+        targetRPM = newTarget;
+
+        if (needsStartup) {
+            beginStartup();
+        }
     }
 
     public void adjustTargetRPM(double delta) {
@@ -136,149 +218,280 @@ public class Turret {
         return flywheelFaultMessage;
     }
 
-    public void clearFlywheelFault() {
+    public String getFlywheelStatus() {
+        return flywheelStatus;
+    }
 
-        if (targetRPM > 0) {
-            return;
-        }
+    // =========================================================
+    // FLYWHEEL STARTUP
+    // =========================================================
 
-        flywheelEncoderFault = false;
-        flywheelFaultMessage = "";
-
-        lastEncoderPosition = flywheel.getCurrentPosition();
+    private void beginStartup() {
 
         double now = System.nanoTime() / 1e9;
+
+        startupActive = true;
+        lowPowerStopped = false;
+
+        startupStartTime = now;
         lastEncoderMotionTime = now;
 
-        flywheelWasRequested = false;
+        startupStartPosition = flywheel.getCurrentPosition();
+        lastEncoderPosition = startupStartPosition;
+
+        flywheelPower = 0;
+
+        flywheelPID.reset();
+
+        flywheelStatus = "STARTING - BOOST ACTIVE";
+        flywheelFaultMessage = "";
     }
+
+    // =========================================================
+    // STOP FLYWHEEL
+    // =========================================================
 
     public void stopFlywheel() {
 
         targetRPM = 0;
+
+        startupActive = false;
+        lowPowerStopped = false;
+        flywheelEncoderFault = false;
+
         flywheelPower = 0;
 
-        flywheel.setPower(0);
+        flywheelStatus = "STOPPED";
+        flywheelFaultMessage = "";
+
         flywheelPID.reset();
 
-        flywheelWasRequested = false;
+        flywheel.setPower(0);
+
+        int position = flywheel.getCurrentPosition();
+
+        lastEncoderPosition = position;
+        startupStartPosition = position;
+
+        double now = System.nanoTime() / 1e9;
+
+        startupStartTime = now;
+        lastEncoderMotionTime = now;
     }
 
-    // -------------------------
-    // Flywheel update
-    // -------------------------
+    // =========================================================
+    // FLYWHEEL UPDATE
+    // =========================================================
 
-    private void updateFlywheel(double now, double dt) {
+    private void updateFlywheel(double now) {
 
-        int encoderPosition = flywheel.getCurrentPosition();
+        int position = flywheel.getCurrentPosition();
 
-        // Keep the SIGNED value for diagnostics.
         rawEncoderVelocity = flywheel.getVelocity();
 
-        // This flywheel only operates in one intended direction.
-        // Absolute value prevents reversed encoder polarity
-        // from producing runaway positive feedback.
+        // One-direction flywheel.
+        // Preserve signed velocity for telemetry.
         currentRPM = Math.abs(rawEncoderVelocity)
                 * 60.0 / FLYWHEEL_TICKS_PER_REV;
 
-        // Stop requested.
+        // -------------------------
+        // Stopped
+        // -------------------------
+
         if (targetRPM <= 0) {
 
             flywheelPower = 0;
             flywheel.setPower(0);
 
-            flywheelPID.reset();
-
-            flywheelWasRequested = false;
-            lastEncoderPosition = encoderPosition;
-            lastEncoderMotionTime = now;
+            flywheelStatus = "STOPPED";
 
             return;
         }
 
-        // A latched fault always keeps the motor off.
+        // -------------------------
+        // Fault
+        // -------------------------
+
         if (flywheelEncoderFault) {
-            flywheelPower = 0;
-            flywheel.setPower(0);
-            return;
-        }
-
-        // Start monitoring when the flywheel is first requested.
-        if (!flywheelWasRequested) {
-
-            flywheelWasRequested = true;
-
-            lastEncoderPosition = encoderPosition;
-            lastEncoderMotionTime = now;
-
-        } else if (encoderPosition != lastEncoderPosition) {
-
-            lastEncoderPosition = encoderPosition;
-            lastEncoderMotionTime = now;
-        }
-
-        // Encoder watchdog:
-        // No encoder movement while running means we cannot
-        // safely trust the velocity feedback.
-        if (now - lastEncoderMotionTime
-                > FLYWHEEL_ENCODER_NO_MOTION_TIMEOUT_SEC) {
-
-            flywheelEncoderFault = true;
-
-            flywheelFaultMessage =
-                    "NO ENCODER MOVEMENT: check encoder cable, motor, "
-                            + "mechanical stall, or insufficient startup power.";
 
             flywheelPower = 0;
             flywheel.setPower(0);
 
-            flywheelPID.reset();
+            flywheelStatus = "STARTUP / ENCODER FAULT";
 
             return;
         }
 
-        // Target-scaled feedforward.
+        // -------------------------
+        // Low-power stop
+        // -------------------------
+
+        if (lowPowerStopped) {
+
+            flywheelPower = 0;
+            flywheel.setPower(0);
+
+            return;
+        }
+
+        // -------------------------
+        // Startup
+        // -------------------------
+
+        if (startupActive) {
+
+            flywheelPower = STARTUP_POWER;
+            flywheel.setPower(STARTUP_POWER);
+
+            int movedTicks = Math.abs(
+                    position - startupStartPosition
+            );
+
+            double startupElapsed =
+                    now - startupStartTime;
+
+            // Require meaningful time AND actual speed.
+            if (startupElapsed >= STARTUP_MIN_TIME
+                    && currentRPM >= STARTUP_MIN_RPM) {
+
+                startupActive = false;
+
+                lastEncoderPosition = position;
+                lastEncoderMotionTime = now;
+
+                flywheelPID.reset();
+
+                flywheelStatus =
+                        "STARTUP COMPLETE - PID ACTIVE";
+
+            } else if (startupElapsed >= STARTUP_TIMEOUT) {
+
+                if (movedTicks < 2) {
+
+                    flywheelEncoderFault = true;
+
+                    flywheelFaultMessage =
+                            "NO ENCODER MOVEMENT DURING STARTUP. "
+                                    + "Check battery, motor, encoder wiring "
+                                    + "and mechanical binding.";
+
+                    flywheelPower = 0;
+                    flywheel.setPower(0);
+
+                    flywheelStatus = "STARTUP FAULT";
+
+                    return;
+
+                } else {
+
+                    startupActive = false;
+
+                    lastEncoderPosition = position;
+                    lastEncoderMotionTime = now;
+
+                    flywheelPID.reset();
+
+                    flywheelStatus =
+                            "STARTUP TIME LIMIT - PID ACTIVE";
+                }
+
+            } else {
+
+                flywheelStatus =
+                        "STARTING - " + (int) currentRPM + " RPM";
+
+                return;
+            }
+        }
+
+        // -------------------------
+        // Encoder tracking
+        // -------------------------
+
+        if (position != lastEncoderPosition) {
+
+            lastEncoderPosition = position;
+            lastEncoderMotionTime = now;
+        }
+
+        // -------------------------
+        // Feedforward + PID
+        // -------------------------
+
         double feedForward =
-                POLLEN_FLYWHEEL_KS
-                        + POLLEN_FLYWHEEL_KV * targetRPM;
-        // Custom PIDF.
+                FLYWHEEL_KS + FLYWHEEL_KV * targetRPM;
+
         double output = flywheelPID.updateWithFeedForward(
                 targetRPM,
                 currentRPM,
                 feedForward
         );
 
-        // A one-direction flywheel should never receive
-        // reverse power just to slow down.
         double desiredPower = Range.clip(
                 output,
+                0.0,
+                1.0
+        );
+
+        if (currentRPM < targetRPM) {
+
+            desiredPower = Math.max(
+                    FLYWHEEL_KS,
+                    desiredPower
+            );
+        }
+
+        desiredPower = Range.clip(
+                desiredPower,
                 0.0,
                 FLYWHEEL_MAX_POWER
         );
 
-        // Limit acceleration of commanded motor power.
-        double maximumPowerChange =
-                FLYWHEEL_POWER_RAMP_PER_SEC * dt;
-
-        if (desiredPower > flywheelPower) {
-
-            flywheelPower = Math.min(
-                    desiredPower,
-                    flywheelPower + maximumPowerChange
-            );
-
-        } else {
-
-            // Reduce power immediately when overspeeding.
-            flywheelPower = desiredPower;
-        }
+        flywheelPower = desiredPower;
 
         flywheel.setPower(flywheelPower);
+
+        // -------------------------
+        // Encoder watchdog
+        // -------------------------
+
+        if (now - lastEncoderMotionTime >= NO_MOTION_TIMEOUT) {
+
+            if (flywheelPower >= HIGH_POWER_THRESHOLD) {
+
+                flywheelEncoderFault = true;
+
+                flywheelFaultMessage =
+                        "NO ENCODER MOVEMENT WITH HIGH MOTOR POWER. "
+                                + "Check encoder, motor, battery and mechanism.";
+
+                flywheelPower = 0;
+                flywheel.setPower(0);
+
+                flywheelStatus = "ENCODER / MOTOR FAULT";
+
+                return;
+
+            } else {
+
+                lowPowerStopped = true;
+
+                flywheelPower = 0;
+                flywheel.setPower(0);
+
+                flywheelStatus =
+                        "STOPPED - INSUFFICIENT POWER OR LOW TARGET";
+
+                return;
+            }
+        }
+
+        flywheelStatus = "RUNNING - CUSTOM PIDF";
     }
 
-    // -------------------------
-    // Manual turret rotation
-    // -------------------------
+    // =========================================================
+    // MANUAL TURRET ROTATION
+    // =========================================================
 
     public void manualRotate(double power) {
 
@@ -298,56 +511,152 @@ public class Turret {
         manualPower = 0;
         aimPower = 0;
 
+        filteredTx = 0;
+        hasFilteredTx = false;
+        aimInDeadzone = false;
+
         aimPID.reset();
     }
 
-    // -------------------------
-    // Autoaim
-    // -------------------------
+    // =========================================================
+    // AUTOAIM
+    // =========================================================
 
     public void autoAim(boolean hasTarget, double tx) {
 
+        // No valid target.
         if (!hasTarget || !Double.isFinite(tx)) {
+
             holdSpin();
+
             return;
         }
 
-        double output = -aimPID.update(0.0, tx);
+        // -----------------------------------------
+        // 1. Filter TX to reduce camera jitter.
+        // -----------------------------------------
 
-        aimPower = AIM_SIGN * output * AIM_MULTIPLIER;
+        if (!hasFilteredTx) {
+
+            filteredTx = tx;
+            hasFilteredTx = true;
+
+        } else {
+
+            filteredTx += AIM_TX_FILTER_ALPHA
+                    * (tx - filteredTx);
+        }
+
+        double absoluteTx = Math.abs(filteredTx);
+
+        // -----------------------------------------
+        // 2. Deadzone hysteresis.
+        //
+        // Enter deadzone at 3 degrees.
+        // Leave deadzone at 4 degrees.
+        // -----------------------------------------
+
+        if (aimInDeadzone) {
+
+            if (absoluteTx >= AIM_DEADZONE_EXIT) {
+                aimInDeadzone = false;
+            }
+
+        } else {
+
+            if (absoluteTx <= AIM_DEADZONE) {
+                aimInDeadzone = true;
+            }
+        }
+
+        // -----------------------------------------
+        // 3. Stop correcting inside deadzone.
+        // -----------------------------------------
+
+        if (aimInDeadzone) {
+
+            aimPower = 0;
+
+            aimPID.reset();
+
+            return;
+        }
+
+        // -----------------------------------------
+        // 4. Normalize TX.
+        //
+        // 10 degrees = 1 PID input unit.
+        // This lets us keep AIM_KP = 0.4.
+        // -----------------------------------------
+
+        double normalizedTx =
+                filteredTx / AIM_TX_SCALE_DEGREES;
+
+        // -----------------------------------------
+        // 5. Calculate PID output.
+        // -----------------------------------------
+
+        double output = -aimPID.update(
+                0.0,
+                normalizedTx
+        );
+
+        // -----------------------------------------
+        // 6. Limit autoaim power.
+        // Manual power is unaffected.
+        // -----------------------------------------
+
+        aimPower = Range.clip(
+                AIM_SIGN * output * AIM_MULTIPLIER,
+                -AIM_AUTO_MAX_POWER,
+                AIM_AUTO_MAX_POWER
+        );
     }
+
+    // =========================================================
+    // HOLD / RESET AUTOAIM
+    // =========================================================
 
     public void holdSpin() {
 
         aimPower = 0;
+
+        filteredTx = 0;
+        hasFilteredTx = false;
+
+        aimInDeadzone = false;
+
         aimPID.reset();
+    }
+
+    // =========================================================
+    // AIM DIAGNOSTICS
+    // =========================================================
+
+    public double getFilteredAimTx() {
+        return filteredTx;
+    }
+
+    public boolean isAimInDeadzone() {
+        return aimInDeadzone;
     }
 
     public double getSpinPower() {
         return spinPower;
     }
 
-    // -------------------------
-    // Main update
-    // -------------------------
+    // =========================================================
+    // MAIN UPDATE
+    // =========================================================
 
     public void update() {
 
         double now = System.nanoTime() / 1e9;
 
-        double dt = now - lastUpdateTime;
-        lastUpdateTime = now;
+        // Flywheel update.
+        updateFlywheel(now);
 
-        if (!Double.isFinite(dt) || dt <= 0) {
-            dt = 0.02;
-        }
-
-        dt = Range.clip(dt, 0.005, 0.1);
-
-        // Flywheel PIDF
-        updateFlywheel(now, dt);
-
-        // Manual turret rotation has priority.
+        // Manual control takes priority over autoaim.
         if (Math.abs(manualPower) > 0.001) {
 
             spinPower = manualPower;
@@ -363,7 +672,7 @@ public class Turret {
 
         turretSpin.setPower(spinPower);
 
-        // Clear autoaim command after applying it.
+        // Clear one-loop autoaim command.
         aimPower = 0;
     }
 }
