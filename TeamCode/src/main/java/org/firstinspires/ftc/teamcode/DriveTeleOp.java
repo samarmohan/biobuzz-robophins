@@ -4,6 +4,7 @@ package org.firstinspires.ftc.teamcode;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Gamepad;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
 
 import org.firstinspires.ftc.teamcode.robot.Robot;
 
@@ -13,8 +14,6 @@ import static org.firstinspires.ftc.teamcode.utils.TeleOpConstants.*;
 public class DriveTeleOp extends OpMode {
 
     private Robot r;
-
-    private static final double FINE_RPM_INCREMENT = 5.0;
 
     public Gamepad currentGamepad1 = new Gamepad();
     public Gamepad currentGamepad2 = new Gamepad();
@@ -36,7 +35,8 @@ public class DriveTeleOp extends OpMode {
         telemetry.addData("Status", "Initialized");
         telemetry.update();
 
-        r.turret.setTargetRPM(0.0);
+        // Do not start the flywheel timer during INIT.
+        // Target is applied when TeleOp actually starts.
     }
 
     // =========================================================
@@ -53,7 +53,10 @@ public class DriveTeleOp extends OpMode {
         r.limelight.setPipeline(1);
         r.limelight.start();
 
-        // Automatically start reverse kickup preload.
+        // Start the flywheel at 3180 RPM.
+        r.turret.setTargetRPM(DEFAULT_FLYWHEEL_RPM);
+
+        // Begin kickup reverse preload.
         shooting = false;
         r.kickup.push();
     }
@@ -100,6 +103,32 @@ public class DriveTeleOp extends OpMode {
     }
 
     // =========================================================
+    // BATTERY VOLTAGE
+    // =========================================================
+
+    private double getBatteryVoltage() {
+
+        double lowestVoltage = Double.POSITIVE_INFINITY;
+
+        for (VoltageSensor sensor : hardwareMap.voltageSensor) {
+
+            double voltage = sensor.getVoltage();
+
+            if (Double.isFinite(voltage) && voltage > 0) {
+
+                lowestVoltage = Math.min(
+                        lowestVoltage,
+                        voltage
+                );
+            }
+        }
+
+        return Double.isFinite(lowestVoltage)
+                ? lowestVoltage
+                : 0.0;
+    }
+
+    // =========================================================
     // DRIVETRAIN
     // =========================================================
 
@@ -109,8 +138,7 @@ public class DriveTeleOp extends OpMode {
         double x = currentGamepad1.left_stick_x;
         double rx = currentGamepad1.right_stick_x;
 
-        // D-pad is reserved for RPM adjustment.
-
+        // D-pad is reserved for RPM control.
         r.drivetrain.drive(
                 y,
                 -x,
@@ -146,24 +174,19 @@ public class DriveTeleOp extends OpMode {
     }
 
     // =========================================================
-    // KICKUP
+    // KICKUP - HOLD TO SHOOT
     // =========================================================
 
     public void shoot() {
 
-        // HOLD right trigger to shoot.
         if (currentGamepad1.right_trigger > 0.5) {
 
             shooting = true;
-
-            // Forward at full power.
             r.kickup.shoot();
 
         } else {
 
             shooting = false;
-
-            // Automatically return to reverse preload.
             r.kickup.push();
         }
     }
@@ -242,7 +265,7 @@ public class DriveTeleOp extends OpMode {
             r.turret.adjustTargetRPM(-RPM_INCREMENT);
         }
 
-        // Gamepad 2: Stop flywheel.
+        // Gamepad 2 B: Stop flywheel.
 
         if (currentGamepad2.b &&
                 !previousGamepad2.b) {
@@ -260,7 +283,7 @@ public class DriveTeleOp extends OpMode {
     public void telemetry() {
 
         // =====================================================
-        // FLYWHEEL TARGET / ACTUAL RPM - TOP OF TELEMETRY
+        // FLYWHEEL - VERY TOP
         // =====================================================
 
         telemetry.addLine("========== FLYWHEEL RPM ==========");
@@ -278,15 +301,41 @@ public class DriveTeleOp extends OpMode {
         );
 
         telemetry.addData(
-                "Flywheel Power",
+                "RAMPED TARGET RPM",
+                "%.0f",
+                r.turret.getRampedTargetRPM()
+        );
+
+        telemetry.addData(
+                "FLYWHEEL POWER",
                 "%.3f",
                 r.turret.getPower()
         );
 
-        telemetry.addLine("");
+        telemetry.addData(
+                "BATTERY VOLTAGE",
+                "%.2f V",
+                getBatteryVoltage()
+        );
+
+        telemetry.addData(
+                "FLYWHEEL STATE",
+                r.turret.getFlywheelStatus()
+        );
+
+        telemetry.addData(
+                "ENCODER FAULT",
+                r.turret.hasFlywheelEncoderFault()
+                        ? "FAULT" : "NONE"
+        );
+
+        telemetry.addData(
+                "FAULT DETAILS",
+                r.turret.getFlywheelFaultMessage()
+        );
 
         // =====================================================
-        // APRILTAG AVERAGE AREA - 2 HZ
+        // APRILTAG AREA - 2 HZ
         // =====================================================
 
         r.limelight.addAreaTelemetry(telemetry);
@@ -374,39 +423,6 @@ public class DriveTeleOp extends OpMode {
         );
 
         // =====================================================
-        // FLYWHEEL DETAILS
-        // =====================================================
-
-        telemetry.addLine("========== FLYWHEEL SYSTEM ==========");
-
-        telemetry.addData(
-                "Raw Encoder Velocity",
-                "%.2f",
-                r.turret.getRawEncoderVelocity()
-        );
-
-        telemetry.addData(
-                "Encoder Position",
-                r.turret.getEncoderPosition()
-        );
-
-        telemetry.addData(
-                "Flywheel State",
-                r.turret.getFlywheelStatus()
-        );
-
-        telemetry.addData(
-                "Encoder Fault",
-                r.turret.hasFlywheelEncoderFault()
-                        ? "FAULT" : "NONE"
-        );
-
-        telemetry.addData(
-                "Fault Details",
-                r.turret.getFlywheelFaultMessage()
-        );
-
-        // =====================================================
         // KICKUP
         // =====================================================
 
@@ -419,9 +435,6 @@ public class DriveTeleOp extends OpMode {
 
         telemetry.addData(
                 "Kickup Power",
-                shooting
-                        ? "%.2f"
-                        : "%.2f",
                 shooting
                         ? r.kickup.getShootPower()
                         : r.kickup.getPreloadPower()

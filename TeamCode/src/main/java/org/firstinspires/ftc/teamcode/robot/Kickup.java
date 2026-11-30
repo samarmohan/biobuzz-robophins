@@ -24,17 +24,14 @@ public class Kickup {
         kickup.setPower(0);
     }
 
-    // Reverse preload.
     public void push() {
         kickup.setPower(PRELOAD_POWER);
     }
 
-    // Full-power shooting.
     public void shoot() {
         kickup.setPower(SHOOT_POWER);
     }
 
-    // Completely stop the motor.
     public void stop() {
         kickup.setPower(0);
     }
