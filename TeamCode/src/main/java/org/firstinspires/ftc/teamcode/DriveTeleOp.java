@@ -287,6 +287,8 @@ public class DriveTeleOp extends OpMode {
         // =====================================================
 
         telemetry.addLine("========== FLYWHEEL RPM ==========");
+        telemetry.addData("Flywheel Error", r.turret.getRPM() - r.turret.getTargetRPM());
+
 
         telemetry.addData(
                 "TARGET RPM",
