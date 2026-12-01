@@ -8,9 +8,9 @@ public class TeleOpConstants {
     // =========================
 
     public static final double POLLEN_FLYWHEEL_KP = 0.00022;
-    public static final double POLLEN_FLYWHEEL_KI = 0.00002;
+    public static final double POLLEN_FLYWHEEL_KI = 0.0000;
     public static final double POLLEN_FLYWHEEL_KD = 0.0;
-    public static final double POLLEN_FLYWHEEL_KF = 0.0;
+    public static final double POLLEN_FLYWHEEL_KF = 0.85;
 
     public static final double POLLEN_FLYWHEEL_DEADZONE = 0.0;
 
