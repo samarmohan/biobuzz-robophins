@@ -7,10 +7,10 @@ public class TeleOpConstants {
     // Pollen flywheel PID
     // =========================
 
-    public static final double POLLEN_FLYWHEEL_KP = 0.00022;
+    public static final double POLLEN_FLYWHEEL_KP = 0;
     public static final double POLLEN_FLYWHEEL_KI = 0.0000;
     public static final double POLLEN_FLYWHEEL_KD = 0.0;
-    public static final double POLLEN_FLYWHEEL_KF = 0.85;
+    public static final double POLLEN_FLYWHEEL_KF = 0.75;
 
     public static final double POLLEN_FLYWHEEL_DEADZONE = 0.0;
 
@@ -32,7 +32,7 @@ public class TeleOpConstants {
 
     public static final double MAX_FLYWHEEL_RPM = 6000.0;
 
-    public static final double DEFAULT_FLYWHEEL_RPM = 3280.0;
+    public static final double DEFAULT_FLYWHEEL_RPM = 3200;
 
     public static final double RPM_INCREMENT = 100.0;
     public static final double FINE_RPM_INCREMENT = 5.0;

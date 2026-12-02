@@ -1,4 +1,3 @@
-/*
 package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -10,7 +9,7 @@ import org.firstinspires.ftc.teamcode.robot.Robot;
 @Autonomous(name = "Auton")
 public class Auton extends LinearOpMode {
 
-    private static final double POLLEN_RPM = 5900;
+    private static final double POLLEN_RPM = 3280;
 
     private static final double RPM_TOLERANCE = 50;
     private static final double SPINUP_TIMEOUT_S = 4.0;
@@ -29,8 +28,6 @@ public class Auton extends LinearOpMode {
 
         r = new Robot(hardwareMap);
 
-        r.wall.down();
-        r.flower.up();
         r.drivetrain.drive(0, 0, 0, 0);
 
         telemetry.addData("Status", "Ready");
@@ -41,7 +38,6 @@ public class Auton extends LinearOpMode {
         if (!opModeIsActive()) return;
 
         // Spin up Pollen flywheel
-        stage = "Spinning up";
         r.intake.on();
         r.turret.setTargetRPM(POLLEN_RPM);
 
@@ -52,9 +48,6 @@ public class Auton extends LinearOpMode {
         kick(FIRST_SHOT_S);
 
         // Open wall
-        stage = "Opening wall";
-        r.wall.up();
-        hold(WALL_OPEN_WAIT_S);
 
         // Recover flywheel speed
         stage = "Recovering RPM";
@@ -66,19 +59,60 @@ public class Auton extends LinearOpMode {
 
         // Stop flywheel
         stage = "Done";
-        r.turret.stopFlywheels();
+        r.turret.stopFlywheel();
         hold(0.3);
 
-        // Move robot
+        // left
         r.drivetrain.drive(0, -0.5, 0, 0);
-
         runtime.reset();
-
         while (opModeIsActive() && runtime.seconds() < 0.5) {
             idle();
         }
-
         r.drivetrain.drive(0, 0, 0, 0);
+
+        // forward
+        r.drivetrain.drive(0.75, 0, 0, 0);
+        runtime.reset();
+        while (opModeIsActive() && runtime.seconds() < 1) {
+            idle();
+        }
+        r.drivetrain.drive(0, 0, 0, 0);
+
+
+        // slam into robot
+        r.drivetrain.drive(0, -0.5, 0, 0);
+        runtime.reset();
+        while (opModeIsActive() && runtime.seconds() < 0.5) {
+            idle();
+        }
+        r.drivetrain.drive(0, 0, 0, 0);
+
+
+        // recover
+        r.drivetrain.drive(0, 0.5, 0, 0);
+        runtime.reset();
+        while (opModeIsActive() && runtime.seconds() < 0.5) {
+            idle();
+        }
+        r.drivetrain.drive(0, 0, 0, 0);
+
+        // forward
+        r.drivetrain.drive(0.5, 0, 0, 0);
+        runtime.reset();
+        while (opModeIsActive() && runtime.seconds() < 0.25) {
+            idle();
+        }
+        r.drivetrain.drive(0, 0, 0, 0);
+
+        // back into park
+        r.drivetrain.drive(0, -.5, 0, 0);
+        runtime.reset();
+        while (opModeIsActive() && runtime.seconds() < 0.25) {
+            idle();
+        }
+        r.drivetrain.drive(0, 0, 0, 0);
+
+
     }
 
     private void hold(double seconds) {
@@ -131,4 +165,3 @@ public class Auton extends LinearOpMode {
         sleep(10);
     }
 }
-*/
