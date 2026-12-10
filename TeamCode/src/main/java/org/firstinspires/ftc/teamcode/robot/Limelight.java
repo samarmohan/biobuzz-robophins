@@ -1,20 +1,25 @@
-
 package org.firstinspires.ftc.teamcode.robot;
 
+import static org.firstinspires.ftc.teamcode.utils.TeleOpConstants.*;
+
 import com.qualcomm.hardware.limelightvision.LLResult;
-import com.qualcomm.hardware.limelightvision.LLResultTypes;
+import com.qualcomm.hardware.limelightvision.LLResultTypes.FiducialResult;
 import com.qualcomm.hardware.limelightvision.LLStatus;
 import com.qualcomm.hardware.limelightvision.Limelight3A;
-
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import org.firstinspires.ftc.robotcore.external.Telemetry;
 import org.firstinspires.ftc.robotcore.external.navigation.Pose3D;
 
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Limelight AprilTag targeting.
+ *
+ * Each hive has two groups of tags. update() picks the group (from our team's hive) with more tags
+ * in view, and getCombinedTx() blends their tx weighted by tag area. Call update() once per loop.
+ */
 public class Limelight {
 
     private final Limelight3A limelight;
@@ -22,484 +27,179 @@ public class Limelight {
     private LLResult result;
     private LLStatus status;
 
-    private int pipeline = 1;
-    private boolean started = false;
+    private boolean blueTeam = true;
+    private int pipeline = BLUE_PIPELINE;
     private boolean pipelineSwitchAccepted = false;
 
-    private static final int[] BLUE_HIVE_TAGS = {
-            38, 39, 40, 41,
-            42, 43, 44, 45
-    };
+    private final List<FiducialResult> rawTags = new ArrayList<>();        // every tag the camera sees
+    private final List<FiducialResult> selectedTags = new ArrayList<>();   // the chosen group of our hive
+    private String selectedGroup = "NONE";
 
-    // Raw detections from the SDK.
-    private final List<LLResultTypes.FiducialResult> rawDetectedTags =
-            new ArrayList<>();
-
-    // Selected Blue Hive group.
-    private final List<LLResultTypes.FiducialResult> detectedTags =
-            new ArrayList<>();
-
-    // Timers.
-    private final ElapsedTime sinceStatus = new ElapsedTime();
-
-    // =========================================================
-    // AREA TELEMETRY - 2 HZ
-    // =========================================================
-
-    private static final long AREA_SAMPLE_INTERVAL_NANOS =
-            500_000_000L;
-
-    private long lastAreaSampleNanos = 0;
-
-    private double sampledAverageArea = 0.0;
-
-    private int sampledAreaTagCount = 0;
-
+    // Average tag area, refreshed twice a second so the number is readable on telemetry
+    private final ElapsedTime areaTimer = new ElapsedTime();
+    private double averageArea = 0;
+    private int areaTagCount = 0;
     private boolean hasAreaSample = false;
 
-    // =========================================================
-    // CONSTRUCTOR
-    // =========================================================
+    private final ElapsedTime statusTimer = new ElapsedTime();
 
     public Limelight(HardwareMap hardwareMap) {
-
-        limelight = hardwareMap.get(
-                Limelight3A.class,
-                "limelight"
-        );
+        limelight = hardwareMap.get(Limelight3A.class, "limelight");
     }
 
-    // =========================================================
-    // START / STOP
-    // =========================================================
+    // ---------------------------------------------------------------------------------------
+    // Start / stop / team
+    // ---------------------------------------------------------------------------------------
 
     public void start() {
-
         limelight.start();
-
-        started = true;
-
-        sinceStatus.reset();
     }
 
     public void stop() {
-
         limelight.stop();
 
-        started = false;
+        rawTags.clear();
+        selectedTags.clear();
+        selectedGroup = "NONE";
 
-        detectedTags.clear();
-        rawDetectedTags.clear();
-
-        sampledAverageArea = 0.0;
-        sampledAreaTagCount = 0;
+        averageArea = 0;
+        areaTagCount = 0;
         hasAreaSample = false;
+    }
 
-        lastAreaSampleNanos = 0;
+    /** Blue or red: switches the Limelight pipeline and which tag IDs we aim at. */
+    public void setTeam(boolean blue) {
+        blueTeam = blue;
+        setPipeline(blue ? BLUE_PIPELINE : RED_PIPELINE);
+    }
+
+    public boolean isBlueTeam() {
+        return blueTeam;
     }
 
     public void setPipeline(int pipeline) {
-
         this.pipeline = pipeline;
-
-        pipelineSwitchAccepted =
-                limelight.pipelineSwitch(pipeline);
+        pipelineSwitchAccepted = limelight.pipelineSwitch(pipeline);
     }
 
-    // =========================================================
-    // AVERAGE TY
-    // =========================================================
-
-    private double getAverageTY(
-            List<LLResultTypes.FiducialResult> tags) {
-
-        if (tags.isEmpty()) {
-            return Double.NEGATIVE_INFINITY;
-        }
-
-        double totalTY = 0.0;
-
-        for (LLResultTypes.FiducialResult tag : tags) {
-            totalTY += tag.getTargetYDegrees();
-        }
-
-        return totalTY / tags.size();
-    }
-
-    // =========================================================
-    // MAIN UPDATE
-    // =========================================================
+    // ---------------------------------------------------------------------------------------
+    // Update (call every loop)
+    // ---------------------------------------------------------------------------------------
 
     public void update() {
-
         result = limelight.getLatestResult();
 
-        rawDetectedTags.clear();
-        detectedTags.clear();
+        rawTags.clear();
+        selectedTags.clear();
+        selectedGroup = "NONE";
 
         if (result != null) {
+            readRawTags();
 
-            List<LLResultTypes.FiducialResult> fiducials =
-                    result.getFiducialResults();
-
-            // Save all raw detections.
-            if (fiducials != null) {
-
-                for (LLResultTypes.FiducialResult tag : fiducials) {
-
-                    if (tag != null) {
-                        rawDetectedTags.add(tag);
-                    }
-                }
-            }
-
-            // Normal targeting only uses valid results.
-            if (result.isValid() && fiducials != null) {
-
-                List<LLResultTypes.FiducialResult> groupOne =
-                        new ArrayList<>();
-
-                List<LLResultTypes.FiducialResult> groupTwo =
-                        new ArrayList<>();
-
-                // Separate the two Blue Hive groups.
-                for (LLResultTypes.FiducialResult tag : fiducials) {
-
-                    if (tag == null) {
-                        continue;
-                    }
-
-                    int id = tag.getFiducialId();
-
-                    if (id >= 38 && id <= 41) {
-
-                        groupOne.add(tag);
-
-                    } else if (id >= 42 && id <= 45) {
-
-                        groupTwo.add(tag);
-                    }
-                }
-
-                // Preserve original group-selection logic.
-                if (groupOne.size() > groupTwo.size()) {
-
-                    detectedTags.addAll(groupOne);
-
-                } else if (groupTwo.size() > groupOne.size()) {
-
-                    detectedTags.addAll(groupTwo);
-
-                } else {
-
-                    double groupOneTY = getAverageTY(groupOne);
-                    double groupTwoTY = getAverageTY(groupTwo);
-
-                    if (groupOneTY >= groupTwoTY) {
-
-                        detectedTags.addAll(groupOne);
-
-                    } else {
-
-                        detectedTags.addAll(groupTwo);
-                    }
-                }
+            if (result.isValid()) {
+                selectTeamTags();
             }
         }
 
-        // Update average area at most twice per second.
-        sampleAverageArea();
+        sampleArea();
     }
 
-    // =========================================================
-    // ORIGINAL AREA CALCULATION - SAMPLED AT 2 HZ
-    // =========================================================
-
-    private void sampleAverageArea() {
-
-        long now = System.nanoTime();
-
-        if (lastAreaSampleNanos != 0
-                && now - lastAreaSampleNanos
-                < AREA_SAMPLE_INTERVAL_NANOS) {
-
+    private void readRawTags() {
+        List<FiducialResult> fiducials = result.getFiducialResults();
+        if (fiducials == null) {
             return;
         }
 
-        double totalArea = 0.0;
-        int count = 0;
+        for (FiducialResult tag : fiducials) {
+            if (tag != null) {
+                rawTags.add(tag);
+            }
+        }
+    }
 
-        if (result != null && result.isValid()) {
+    /** Picks the best group of our team's tags out of everything the camera sees. */
+    private void selectTeamTags() {
+        int first = blueTeam ? BLUE_HIVE_FIRST_TAG : RED_HIVE_FIRST_TAG;
 
-            for (LLResultTypes.FiducialResult tag : detectedTags) {
+        // No tag IDs known for this team: trust the pipeline and use every tag it returns
+        if (first < 0) {
+            selectedTags.addAll(rawTags);
+            selectedGroup = selectedTags.isEmpty() ? "NONE" : "ALL TAGS";
+            return;
+        }
 
-                // EXACT original area scaling.
-                totalArea += tag.getTargetArea() * 100.0;
+        List<FiducialResult> groupOne = new ArrayList<>();
+        List<FiducialResult> groupTwo = new ArrayList<>();
 
-                count++;
+        for (FiducialResult tag : rawTags) {
+            int id = tag.getFiducialId();
+
+            if (isInGroup(id, first)) {
+                groupOne.add(tag);
+            } else if (isInGroup(id, first + HIVE_GROUP_SIZE)) {
+                groupTwo.add(tag);
             }
         }
 
-        sampledAreaTagCount = count;
+        // The group with more tags in view wins. On a tie, the one with the higher average TY.
+        boolean useGroupOne = groupOne.size() > groupTwo.size()
+                || (groupOne.size() == groupTwo.size() && averageTy(groupOne) >= averageTy(groupTwo));
 
-        sampledAverageArea =
-                count > 0 ? totalArea / count : 0.0;
+        List<FiducialResult> best = useGroupOne ? groupOne : groupTwo;
+        int groupStart = useGroupOne ? first : first + HIVE_GROUP_SIZE;
 
+        selectedTags.addAll(best);
+        selectedGroup = best.isEmpty() ? "NONE" : groupStart + "-" + (groupStart + HIVE_GROUP_SIZE - 1);
+    }
+
+    private static boolean isInGroup(int id, int firstTag) {
+        return id >= firstTag && id < firstTag + HIVE_GROUP_SIZE;
+    }
+
+    /** Refreshes the average area at most every AREA_SAMPLE_INTERVAL_S. */
+    private void sampleArea() {
+        if (hasAreaSample && areaTimer.seconds() < AREA_SAMPLE_INTERVAL_S) {
+            return;
+        }
+
+        double total = 0;
+        for (FiducialResult tag : selectedTags) {
+            total += tag.getTargetArea() * AREA_PERCENT_SCALE;
+        }
+
+        areaTagCount = selectedTags.size();
+        averageArea = areaTagCount > 0 ? total / areaTagCount : 0;
         hasAreaSample = true;
-
-        lastAreaSampleNanos = now;
+        areaTimer.reset();
     }
 
-    // =========================================================
-    // AREA GETTERS
-    // =========================================================
-
-    public double getAverageArea() {
-        return sampledAverageArea;
-    }
-
-    public int getSampledAreaTagCount() {
-        return sampledAreaTagCount;
-    }
-
-    public double getAreaSampleAgeMs() {
-
-        if (!hasAreaSample) {
-            return -1;
-        }
-
-        return (System.nanoTime() - lastAreaSampleNanos) / 1e6;
-    }
-
-    // =========================================================
-    // AREA TELEMETRY
-    // Put this at the TOP of DriveTeleOp telemetry().
-    // =========================================================
-
-    public void addAreaTelemetry(Telemetry telemetry) {
-
-        telemetry.addLine("========== BLUE HIVE AVERAGE AREA ==========");
-
-        if (!hasAreaSample) {
-
-            telemetry.addData(
-                    "Average Area",
-                    "WAITING FOR SAMPLE"
-            );
-
-            return;
-        }
-
-        if (sampledAreaTagCount == 0) {
-
-            telemetry.addData(
-                    "Average Area",
-                    "NO SELECTED TAGS"
-            );
-
-        } else {
-
-            telemetry.addData(
-                    "Average Area",
-                    "%.4f%%",
-                    sampledAverageArea
-            );
-        }
-
-        telemetry.addData(
-                "Area Sample Age",
-                "%.0f ms",
-                getAreaSampleAgeMs()
-        );
-
-        telemetry.addData(
-                "Area Sample Rate",
-                "2 Hz"
-        );
-    }
-
-    // =========================================================
-    // TAG FILTERING
-    // =========================================================
-
-    public boolean isBlueHiveTag(int id) {
-
-        for (int allowedID : BLUE_HIVE_TAGS) {
-
-            if (id == allowedID) {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    // ---------------------------------------------------------------------------------------
+    // Targeting
+    // ---------------------------------------------------------------------------------------
 
     public boolean hasTarget() {
-        return !detectedTags.isEmpty();
+        return !selectedTags.isEmpty();
     }
 
-    public int getDetectedTagCount() {
-        return detectedTags.size();
-    }
+    /** tx of the selected tags, weighted by each tag's area (bigger/closer tags count more). */
+    public double getCombinedTx() {
+        double weightedSum = 0;
+        double totalWeight = 0;
 
-    public List<LLResultTypes.FiducialResult> getDetectedTags() {
-        return new ArrayList<>(detectedTags);
-    }
-
-    public boolean hasTag(int id) {
-
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
-
-            if (tag.getFiducialId() == id) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public LLResultTypes.FiducialResult getTag(int id) {
-
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
-
-            if (tag.getFiducialId() == id) {
-                return tag;
-            }
-        }
-
-        return null;
-    }
-
-    // =========================================================
-    // RAW DETECTION DIAGNOSTICS
-    // =========================================================
-
-    public int getRawDetectedTagCount() {
-        return rawDetectedTags.size();
-    }
-
-    public String getRawDetectedTagIDs() {
-
-        StringBuilder ids = new StringBuilder();
-
-        for (LLResultTypes.FiducialResult tag : rawDetectedTags) {
-
-            if (ids.length() > 0) {
-                ids.append(", ");
-            }
-
-            ids.append(tag.getFiducialId());
-        }
-
-        return ids.length() == 0 ? "NONE" : ids.toString();
-    }
-
-    public String getSelectedTagIDs() {
-
-        StringBuilder ids = new StringBuilder();
-
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
-
-            if (ids.length() > 0) {
-                ids.append(", ");
-            }
-
-            ids.append(tag.getFiducialId());
-        }
-
-        return ids.length() == 0 ? "NONE" : ids.toString();
-    }
-
-    public String getRawTagDetails() {
-
-        StringBuilder details = new StringBuilder();
-
-        for (LLResultTypes.FiducialResult tag : rawDetectedTags) {
-
-            if (details.length() > 0) {
-                details.append(" | ");
-            }
-
-            details.append(tag.getFiducialId())
-                    .append(": TX=")
-                    .append(String.format(
-                            "%.2f",
-                            tag.getTargetXDegrees()
-                    ))
-                    .append(" TY=")
-                    .append(String.format(
-                            "%.2f",
-                            tag.getTargetYDegrees()
-                    ));
-        }
-
-        return details.length() == 0 ? "NONE" : details.toString();
-    }
-
-    // =========================================================
-    // COMBINED BLUE HIVE TARGETING
-    // IMPORTANT: Original LIVE area weighting is preserved.
-    // =========================================================
-
-    public double getCombinedBlueHiveTx() {
-
-        double weightedTxSum = 0.0;
-        double totalWeight = 0.0;
-
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
-
-            // Original live area weighting.
+        for (FiducialResult tag : selectedTags) {
             double weight = tag.getTargetArea();
-
-            if (weight <= 0.0) {
+            if (weight <= 0) {
                 continue;
             }
 
-            double tx = tag.getTargetXDegrees();
-
-            weightedTxSum += tx * weight;
+            weightedSum += tag.getTargetXDegrees() * weight;
             totalWeight += weight;
         }
 
-        if (totalWeight == 0.0) {
-            return 0.0;
-        }
-
-        return weightedTxSum / totalWeight;
+        return totalWeight == 0 ? 0 : weightedSum / totalWeight;
     }
 
-    // =========================================================
-    // PIPELINE / RESULT DIAGNOSTICS
-    // =========================================================
-
-    public boolean isResultValid() {
-        return result != null && result.isValid();
-    }
-
-    public boolean isConnected() {
-        return limelight.isConnected();
-    }
-
-    public boolean isRunning() {
-        return limelight.isRunning();
-    }
-
-    public int getRequestedPipeline() {
-        return pipeline;
-    }
-
-    public boolean wasPipelineSwitchAccepted() {
-        return pipelineSwitchAccepted;
-    }
-
-    public int getResultPipelineIndex() {
-        return result == null ? -1 : result.getPipelineIndex();
-    }
-
-    public long getResultStaleness() {
-        return result == null ? -1 : result.getStaleness();
-    }
-
+    /** The pipeline's own tx/ty (not from the selected tags). 0 when the result isn't valid. */
     public double getPipelineTx() {
         return isResultValid() ? result.getTx() : 0.0;
     }
@@ -508,185 +208,158 @@ public class Limelight {
         return isResultValid() ? result.getTy() : 0.0;
     }
 
-    public double getPipelineTa() {
-        return isResultValid() ? result.getTa() : 0.0;
+    private boolean isResultValid() {
+        return result != null && result.isValid();
     }
 
-    // =========================================================
-    // SELECTED TAG TELEMETRY
-    // No individual area displayed here.
-    // Average area is displayed at the top only.
-    // =========================================================
+    // ---------------------------------------------------------------------------------------
+    // Telemetry info
+    // ---------------------------------------------------------------------------------------
 
-    public void addTagTelemetry(Telemetry telemetry) {
-
-        telemetry.addLine("===== SELECTED BLUE HIVE TAGS =====");
-
-        telemetry.addData(
-                "Selected Count",
-                detectedTags.size()
-        );
-
-        if (detectedTags.isEmpty()) {
-
-            telemetry.addLine("No selected Blue Hive tags");
-
-            return;
-        }
-
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
-
-            telemetry.addData(
-                    "Tag " + tag.getFiducialId(),
-                    "TX=%.2f TY=%.2f",
-                    tag.getTargetXDegrees(),
-                    tag.getTargetYDegrees()
-            );
-        }
+    public int getRawTagCount() {
+        return rawTags.size();
     }
 
-    // =========================================================
-    // POSE TELEMETRY
-    // =========================================================
+    public String getRawTagIds() {
+        return idsOf(rawTags);
+    }
 
-    public void addPoseTelemetry(Telemetry telemetry) {
+    public String getRawTagDetails() {
+        return detailsOf(rawTags);
+    }
 
-        telemetry.addLine("===== BLUE HIVE TAG POSES =====");
+    public int getSelectedTagCount() {
+        return selectedTags.size();
+    }
 
-        if (detectedTags.isEmpty()) {
+    public String getSelectedTagIds() {
+        return idsOf(selectedTags);
+    }
 
-            telemetry.addLine("No selected Blue Hive tags");
+    public String getSelectedTagDetails() {
+        return detailsOf(selectedTags);
+    }
 
-            return;
-        }
+    /** Camera-space position of each selected tag. */
+    public String getSelectedTagPoses() {
+        StringBuilder text = new StringBuilder();
 
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
+        for (FiducialResult tag : selectedTags) {
+            if (text.length() > 0) {
+                text.append(" | ");
+            }
+
+            text.append(tag.getFiducialId()).append(": ");
 
             Pose3D pose = tag.getTargetPoseCameraSpace();
-
-            telemetry.addData(
-                    "Tag " + tag.getFiducialId() + " Pose",
-                    pose == null ? "Invalid pose" : ""
-            );
-
             if (pose == null) {
-                continue;
+                text.append("invalid pose");
+            } else {
+                text.append(String.format("X=%.3f Y=%.3f Z=%.3f",
+                        pose.getPosition().x, pose.getPosition().y, pose.getPosition().z));
             }
-
-            telemetry.addData("  X", pose.getPosition().x);
-            telemetry.addData("  Y", pose.getPosition().y);
-            telemetry.addData("  Z", pose.getPosition().z);
         }
+
+        return text.length() == 0 ? "NONE" : text.toString();
     }
 
-    // =========================================================
-    // REGRESSION TELEMETRY
-    // =========================================================
-
-    public void addRegressionTelemetry(Telemetry telemetry) {
-
-        telemetry.addLine("===== REGRESSION DATA =====");
-
-        int count = detectedTags.size();
-
-        if (count == 0) {
-
-            telemetry.addLine("No selected Blue Hive tags");
-
-            return;
-        }
-
-        double totalTX = 0.0;
-        double totalTY = 0.0;
-
-        int groupStart = -1;
-
-        for (LLResultTypes.FiducialResult tag : detectedTags) {
-
-            int id = tag.getFiducialId();
-
-            if (id >= 38 && id <= 41) {
-
-                groupStart = 38;
-
-            } else if (id >= 42 && id <= 45) {
-
-                groupStart = 42;
-            }
-
-            totalTX += tag.getTargetXDegrees();
-            totalTY += tag.getTargetYDegrees();
-        }
-
-        telemetry.addData(
-                "Selected Group",
-                groupStart == 38 ? "38-41" : "42-45"
-        );
-
-        telemetry.addData("Selected Tag Count", count);
-
-        telemetry.addData(
-                "Average TX",
-                "%.3f degrees",
-                totalTX / count
-        );
-
-        telemetry.addData(
-                "Average TY",
-                "%.3f degrees",
-                totalTY / count
-        );
+    /** Which tag group is selected, like "38-41". */
+    public String getSelectedGroup() {
+        return selectedGroup;
     }
 
-    // =========================================================
-    // DEBUG
-    // =========================================================
+    /** Plain (unweighted) average tx of the selected tags. */
+    public double getAverageTx() {
+        double total = 0;
+        for (FiducialResult tag : selectedTags) {
+            total += tag.getTargetXDegrees();
+        }
+        return selectedTags.isEmpty() ? 0 : total / selectedTags.size();
+    }
 
+    public double getAverageTy() {
+        return selectedTags.isEmpty() ? 0 : averageTy(selectedTags);
+    }
+
+    /** Average area of the selected tags (percent), as text for telemetry. */
+    public String getAverageAreaText() {
+        if (!hasAreaSample) {
+            return "WAITING FOR SAMPLE";
+        }
+        if (areaTagCount == 0) {
+            return "NO SELECTED TAGS";
+        }
+        return String.format("%.4f%%", averageArea);
+    }
+
+    public double getAreaSampleAgeMs() {
+        return hasAreaSample ? areaTimer.milliseconds() : -1;
+    }
+
+    /** One-line summary of what the SDK sees: connection, pipeline, result, fps. */
     public String debug() {
-
-        if (sinceStatus.seconds() > 1.0 || status == null) {
-
-            status = limelight.getStatus();
-
-            sinceStatus.reset();
+        if (status == null || statusTimer.seconds() > 1.0) {
+            status = limelight.getStatus(); // a device call, so only refresh about once a second
+            statusTimer.reset();
         }
 
-        String res;
-
-        if (result == null) {
-
-            res = "null";
-
-        } else if (result.isValid()) {
-
-            res = "valid";
-
-        } else {
-
-            res = "invalid";
-        }
-
-        String stale =
-                result == null ? "-" : result.getStaleness() + "ms";
-
-        String statusPipeline =
-                status == null
-                        ? "?"
-                        : String.valueOf(status.getPipelineIndex());
-
-        String fps =
-                status == null
-                        ? "?"
-                        : String.format("%.0f", status.getFps());
+        String resultText = result == null ? "null" : (result.isValid() ? "valid" : "invalid");
+        String staleness = result == null ? "-" : result.getStaleness() + "ms";
+        String resultPipeline = result == null ? "-1" : String.valueOf(result.getPipelineIndex());
+        String statusPipeline = status == null ? "?" : String.valueOf(status.getPipelineIndex());
+        String fps = status == null ? "?" : String.format("%.0f", status.getFps());
 
         return "connected=" + limelight.isConnected()
                 + " running=" + limelight.isRunning()
-                + " result=" + res
-                + " stale=" + stale
+                + " result=" + resultText
+                + " stale=" + staleness
                 + " requestedPipe=" + pipeline
                 + " statusPipe=" + statusPipeline
-                + " resultPipe=" + getResultPipelineIndex()
+                + " resultPipe=" + resultPipeline
                 + " switchAccepted=" + pipelineSwitchAccepted
                 + " fps=" + fps;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------------------
+
+    private static double averageTy(List<FiducialResult> tags) {
+        if (tags.isEmpty()) {
+            return Double.NEGATIVE_INFINITY;
+        }
+
+        double total = 0;
+        for (FiducialResult tag : tags) {
+            total += tag.getTargetYDegrees();
+        }
+        return total / tags.size();
+    }
+
+    private static String idsOf(List<FiducialResult> tags) {
+        StringBuilder text = new StringBuilder();
+
+        for (FiducialResult tag : tags) {
+            if (text.length() > 0) {
+                text.append(", ");
+            }
+            text.append(tag.getFiducialId());
+        }
+
+        return text.length() == 0 ? "NONE" : text.toString();
+    }
+
+    private static String detailsOf(List<FiducialResult> tags) {
+        StringBuilder text = new StringBuilder();
+
+        for (FiducialResult tag : tags) {
+            if (text.length() > 0) {
+                text.append(" | ");
+            }
+            text.append(String.format("%d: TX=%.2f TY=%.2f",
+                    tag.getFiducialId(), tag.getTargetXDegrees(), tag.getTargetYDegrees()));
+        }
+
+        return text.length() == 0 ? "NONE" : text.toString();
     }
 }

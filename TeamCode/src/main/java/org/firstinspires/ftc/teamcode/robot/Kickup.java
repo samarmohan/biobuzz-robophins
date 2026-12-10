@@ -10,7 +10,7 @@ public class Kickup {
     private final DcMotor kickup;
 
     private static final double PRELOAD_POWER = -0.35;
-    private static final double SHOOT_POWER = 1.0;
+    private static final double SHOOT_POWER = 0.7;
 
     public Kickup(HardwareMap hardwareMap) {
 

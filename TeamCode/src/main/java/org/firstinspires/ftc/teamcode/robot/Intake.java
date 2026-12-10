@@ -9,7 +9,6 @@ public class Intake {
 
     private DcMotor intake;
 
-
     // Servo is not wired yet.
     // private Servo intakePitch;
 
